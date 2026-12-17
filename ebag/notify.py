@@ -1,4 +1,4 @@
-import hashlib,html,json,os,smtplib,ssl,sys
+import hashlib,html,json,os,smtplib,ssl,sys,time
 from datetime import datetime,timedelta
 from email.message import EmailMessage
 from typing import Protocol
@@ -9,6 +9,7 @@ class NotSent(RuntimeError):
 class Provider(Protocol):
     def send(self,recipient:str,subject:str,text:str,markup:str)->None:...
 class SMTP:
+    retry_delays=(20,60)
     def validate(self):
         if not os.environ.get('SMTP_HOST') or not os.environ.get('SMTP_FROM'):raise RuntimeError('Configure SMTP_HOST and SMTP_FROM in .env')
         if os.environ.get('SMTP_USE_TLS','true').lower()!='true':raise RuntimeError('TLS must be enabled')
@@ -20,8 +21,13 @@ class SMTP:
         port=int(os.environ.get('SMTP_PORT','587'))
         # SMTP_SSL does not verify the server unless it is given this context.
         context=ssl.create_default_context()
-        try:s=smtplib.SMTP_SSL(host,port,timeout=30,context=context) if port==465 else smtplib.SMTP(host,port,timeout=30)
-        except (OSError,smtplib.SMTPException) as exc:raise NotSent(f'SMTP connect failed: {exc}') from exc
+        for delay in (*self.retry_delays,None):
+            try:s=smtplib.SMTP_SSL(host,port,timeout=30,context=context) if port==465 else smtplib.SMTP(host,port,timeout=30);break
+            except (OSError,smtplib.SMTPException) as exc:
+                # Nothing was sent yet, so a short outage is safe to retry. A bad
+                # certificate is not an outage: retrying it would only repeat.
+                if delay is None or isinstance(exc,ssl.SSLCertVerificationError):raise NotSent(f'SMTP connect failed: {exc}') from exc
+                time.sleep(delay)
         with s:
             try:
                 if port!=465:s.starttls(context=context)

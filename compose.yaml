@@ -4,7 +4,9 @@ services:
     build: .
     restart: unless-stopped
     init: true
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - ebag-data:/app/data
       - ./config:/app/config:ro

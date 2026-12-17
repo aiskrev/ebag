@@ -23,7 +23,7 @@ from ebag import cli
 from ebag.core import prepare
 from ebag.db import Repository
 from ebag.ebag_source import adapt
-from ebag.notify import SMTP, operator_alert
+from ebag.notify import SMTP, NotSent, operator_alert
 
 C = json.loads(Path('config/preferences.yaml').read_text())
 ROWS = json.loads(Path('tests/fixtures/ebag-offers-20261024.json').read_text())['results']
@@ -126,6 +126,30 @@ class Pipeline(unittest.TestCase):
         patcher = patch.dict(os.environ, self.env)
         patcher.start()
         self.addCleanup(patcher.stop)
+        delays = patch.object(SMTP, 'retry_delays', (0, 0))
+        delays.start()
+        self.addCleanup(delays.stop)
+
+    def test_short_outage_is_retried_before_anything_is_sent(self):
+        """17.12: abv.bg refused one connection at 08:23 and answered normally later."""
+        import smtplib
+        real = smtplib.SMTP
+        outcomes = [ConnectionRefusedError(111, 'Connection refused'), None]
+
+        def flaky(*args, **kwargs):
+            error = outcomes.pop(0) if outcomes else None
+            if error:
+                raise error
+            return real(*args, **kwargs)
+        with patch('ebag.notify.smtplib.SMTP', side_effect=flaky):
+            SMTP().send('owner@example.test', 'Тема', 'текст', '<p>текст</p>')
+        self.assertEqual(len(self.server.messages), 1)
+
+    def test_bad_certificate_is_not_retried(self):
+        del os.environ['SSL_CERT_FILE']
+        with patch('ebag.notify.time.sleep') as sleep, self.assertRaises(NotSent):
+            SMTP().send('owner@example.test', 'Тема', 'текст', '<p>текст</p>')
+        sleep.assert_not_called()
 
     def seed_history(self, db, row):
         """100 earlier days at twice today's unit price, so today is a proven deal."""

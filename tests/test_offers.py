@@ -8,7 +8,7 @@ import json
 import tempfile
 import unittest
 import urllib.error
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -17,7 +17,7 @@ from ebag import cli
 from ebag.crawler import (AccessDenied, Client, FetchError, PolicyError, dedupe_key, is_offers_page, is_product_url,
                           offers_url)
 from ebag.db import Repository
-from ebag.ops import get_slot, tick
+from ebag.ops import get_slot, put_slot, tick
 
 C = json.loads(Path('config/preferences.yaml').read_text())
 ROWS = json.loads(Path('tests/fixtures/ebag-offers-20261024.json').read_text())['results']
@@ -236,7 +236,10 @@ class Offers(Base):
                     'https://ebag.bg/categories/offers-products/json?mode=all_offers&page=2&sortBy=x', 'https://ebag.bg/products/1/json'):
             self.assertFalse(is_offers_page(url), url)
         self.assertTrue(is_product_url('https://ebag.bg/mandarini-sort-primasol/641952'))
-        for url in ('https://evil.example/x/1', 'https://ebag.bg/x', 'https://ebag.bg/../x/1', None):
+        # Real eBag product rejected from 03.12 to 17.12: its slug has an underscore.
+        self.assertTrue(is_product_url('https://ebag.bg/burger-sos-o_ye-kenar-i-bozhana/643727'))
+        for url in ('https://evil.example/x/1', 'https://ebag.bg/x', 'https://ebag.bg/../x/1', 'https://ebag.bg/../1', 'https://ebag.bg/a b/1',
+                    'https://ebag.bg/<script>/1', 'https://ebag.bg/x/1?next=https://evil.example', None):
             self.assertFalse(is_product_url(url), url)
 
     def test_incident_stale_page_from_earlier_days_is_never_requested(self):
@@ -296,6 +299,62 @@ class Scheduler(unittest.TestCase):
             raise FetchError('timeout', dict(status=None), True)
         with patch('sys.stderr'):
             self.assertEqual(tick(self.repo, C, run, self.at), 'retry')
+
+
+class ResendReport(unittest.TestCase):
+    """17.12: the crawl finished but abv.bg refused the connection, so no report arrived."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo = Repository(folder.name + '/db.sqlite3')
+        self.addCleanup(self.repo.conn.close)
+        self.output = folder.name + '/report.json'
+        page = 'https://ebag.bg/categories/offers-products/json?page=1&mode=all_offers'
+        from ebag.core import prepare
+        from ebag.ebag_source import adapt
+        product = dict(prepare(adapt(ROWS[0])), source='offers', source_url=page)
+        assessment = dict(excluded=False, classification='IGNORE', watchlist=False, real_discount=None, confidence='LOW', flags=[])
+        Path(self.output).write_text(json.dumps([{'product_id': 1, 'product': product, 'assessment': assessment}]))
+        run = self.repo.start()
+        self.repo.finish(run, 'partial', 1, 1, 0, {'source': 'live', 'coverage': {'offers_count': 1, 'warnings': []}})
+        put_slot(self.repo, '2026-12-17', 'partial', 1, detail='SMTP connect failed: [Errno 111] Connection refused')
+        self.at = datetime(2026, 12, 17, 9, 0, tzinfo=ZoneInfo('Europe/Sofia'))
+        for target in ('builtins.print', 'ebag.cli.digest.local_today'):
+            patcher = patch(target, return_value=date(2026, 12, 17))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        env = patch.dict('os.environ', {'NOTIFICATION_EMAIL': 'owner@example.test'})
+        env.start()
+        self.addCleanup(env.stop)
+
+    class Mail:
+        def __init__(self, down):
+            self.down = down
+            self.sent = []
+
+        def send(self, *message):
+            if self.down:
+                raise RuntimeError('SMTP connect failed')
+            self.sent.append(message)
+
+    def test_retries_until_mail_is_back_then_stops(self):
+        resend = cli.Resend()
+        self.assertTrue(resend.due(self.repo, self.at))
+        self.assertIsNone(resend.attempt(self.repo, C, self.output, self.at, self.Mail(down=True)))
+        self.assertFalse(resend.due(self.repo, self.at + timedelta(minutes=5)), 'waits between tries')
+        later = self.at + timedelta(minutes=16)
+        self.assertTrue(resend.due(self.repo, later))
+        mail = self.Mail(down=False)
+        self.assertEqual(resend.attempt(self.repo, C, self.output, later, mail), 1)
+        self.assertEqual(len(mail.sent), 1)
+        self.assertIn('eBag оферти – дневен отчет', mail.sent[0][1])
+        self.assertFalse(resend.due(self.repo, later + timedelta(hours=5)), 'delivered: no duplicates')
+
+    def test_never_resends_another_day_or_a_failed_crawl(self):
+        self.assertFalse(cli.Resend().due(self.repo, self.at + timedelta(days=1)))
+        put_slot(self.repo, '2026-12-17', 'failed', 1, detail='HTTP Error 404')
+        self.assertFalse(cli.Resend().due(self.repo, self.at))
 
 
 class DropCheck(unittest.TestCase):

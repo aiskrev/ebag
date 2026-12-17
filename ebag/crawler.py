@@ -15,7 +15,8 @@ OFFERS_PATH='/categories/offers-products/json'
 REDIRECTS=(301,302,303,307,308)
 TRANSIENT=(500,502,503,504)
 MAX_REDIRECTS=5
-PRODUCT_PATH=re.compile(r'^/[A-Za-z0-9-]+/\d+$')
+# One slug segment of URL-safe characters (eBag uses '_' in some), then the ID.
+PRODUCT_PATH=re.compile(r'^/(?!\.{1,2}/)(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+/\d+$')
 log=logging.getLogger('ebag.http')
 
 class PolicyError(RuntimeError): pass
@@ -59,7 +60,9 @@ def is_offers_page(url):
     return 'page' not in q or (len(q['page'])==1 and q['page'][0].isdigit() and int(q['page'][0])>=1)
 
 def is_product_url(url):
-    return bool(url) and canonical(url) and bool(PRODUCT_PATH.match(urllib.parse.urlsplit(url).path))
+    if not url or not canonical(url):return False
+    u=urllib.parse.urlsplit(url)
+    return not u.query and not u.fragment and bool(PRODUCT_PATH.match(u.path))
 
 def dedupe_key(p):
     """Product ID, then canonical URL, then name + package + price."""
@@ -188,7 +191,7 @@ class Client:
                 p=self.adapt_or_record(raw)
                 if not p:continue
                 if not is_product_url(p.get('url')):
-                    invalid_urls.append(p.get('external_id'));continue
+                    invalid_urls.append({'id':p.get('external_id'),'url':p.get('url')});continue
                 p['source']='offers';p['source_url']=url
                 key=dedupe_key(p)
                 if key in products:duplicates+=1;continue
@@ -205,7 +208,7 @@ class Client:
         if expected and len(products)<.9*expected and not url:
             warnings.append(f'Обработени са {len(products)} от обявени {expected} оферти.')
         self.stats={'source':OFFERS_PAGE,'listing_pages':pages,'offers_count':expected,'unique_offers':len(products),'duplicates':duplicates,
-                    'listing_truncated':bool(url),'pagination_stopped':stopped,'invalid_urls':len(invalid_urls),'requests':self.requests,
+                    'listing_truncated':bool(url),'pagination_stopped':stopped,'invalid_urls':len(invalid_urls),'invalid_url_samples':invalid_urls[:10],'requests':self.requests,
                     'parse_errors':self.parse_errors[:20],'parse_error_count':len(self.parse_errors),'release_drift':self.release_drift,'warnings':warnings}
         if not products:raise PolicyError('No products parsed; crawl is not successful')
         return list(products.values())

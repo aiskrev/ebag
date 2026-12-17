@@ -1,5 +1,5 @@
 import argparse,html,json,logging,os,sys,time
-from datetime import datetime
+from datetime import datetime,timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from . import summary as digest
@@ -11,7 +11,7 @@ from .matching import candidates
 from .report import render
 from .ebag_source import adapt
 
-from .ops import Busy,exclusive,put_slot,rotate_backup,tick
+from .ops import Busy,exclusive,get_slot,put_slot,rotate_backup,tick
 from .settings import load as config,load_env
 
 def run(c,db,source=None,send=False,output='data/report.json'):
@@ -106,9 +106,35 @@ def health(repo):
     repo.conn.execute('INSERT INTO system_health(checked_at,last_successful_crawl,database_status,email_status,crawler_status,details_json) VALUES(?,?,?,?,?,?)',(now(),report['last_success_at'],'ok' if db_ok else 'failed','configured_not_verified' if smtp_ready else 'unconfigured','healthy' if good else 'stale_or_failed',json.dumps(report)));repo.conn.commit()
     return report
 
+def last_report(repo,output):
+    """Items and stats of the newest finished live run, as the daily report needs them."""
+    last=repo.conn.execute("SELECT * FROM crawl_runs WHERE status IN ('success','partial') AND json_extract(details_json,'$.source')='live' ORDER BY id DESC LIMIT 1").fetchone()
+    if not last:return None,None
+    coverage=json.loads(last['details_json']).get('coverage') or {}
+    stats={'products':last['products_scanned'],'errors':last['parser_errors'],'status':last['status'],'started_at':last['started_at'],'warnings':coverage.get('warnings') or [],'coverage':coverage}
+    return [(x['product_id'],x['product'],x['assessment']) for x in json.loads(Path(output).read_text())],stats
+
+RESEND_MINUTES=(15,60)
+class Resend:
+    """The crawl finished but the mail server was down: try the report again that day."""
+    def __init__(self):self.day=None;self.tries=0;self.next=None
+    def due(self,repo,local):
+        day=local.date().isoformat();row=get_slot(repo,day)
+        if not row or row['status'] not in ('success','partial') or not row['detail'] or row['detail']=='manual run':return False
+        if day!=self.day:self.day,self.tries,self.next=day,0,local
+        return local>=self.next
+    def attempt(self,repo,c,output,local,provider):
+        self.tries+=1;self.next=local+timedelta(minutes=RESEND_MINUTES[min(self.tries-1,len(RESEND_MINUTES)-1)])
+        items,stats=last_report(repo,output)
+        try:sent=digest.send(repo,items,c,provider,stats)
+        except Exception as exc:print(f'{now()} report resend {self.tries} failed: {exc}',file=sys.stderr,flush=True);return None
+        repo.conn.execute('UPDATE scheduled_slots SET detail=NULL WHERE day=?',(self.day,));repo.conn.commit()
+        print(f'{now()} report resent after {self.tries} tries: {sent} sent',flush=True);return sent
+
 def schedule(c,db,send,output):
     """Persisted daily slots survive restart; Europe/Sofia handles DST."""
     with exclusive(db+'.scheduler.lock'):
+        resend=Resend()
         repo=Repository(db);backup=c.get('backup',{});print(f"Scheduler started: daily {c['daily_crawl_time']} {c['timezone']}",flush=True)
         def execute():
             # The run lock is held only while crawling, so operator commands stay usable.
@@ -119,6 +145,7 @@ def schedule(c,db,send,output):
             if status in ('success','partial') and backup.get('enabled',True):
                 try:print('Backup: '+str(rotate_backup(repo.conn,backup.get('dir','data/backups'),backup.get('keep',7),day)),flush=True)
                 except Exception as exc:print(f'Backup failed: {exc}',file=sys.stderr,flush=True)
+            if send and status is None and resend.due(repo,local):resend.attempt(repo,c,output,local,SMTP())
             time.sleep(30)
 
 def main():
@@ -170,11 +197,8 @@ def dispatch(a,c):
     elif a.command=='summary':
         # From the latest report, without crawling: preview, or --send for today's digest.
         repo=Repository(a.db)
-        last=repo.conn.execute("SELECT * FROM crawl_runs WHERE status IN ('success','partial') AND json_extract(details_json,'$.source')='live' ORDER BY id DESC LIMIT 1").fetchone()
-        if not last:raise SystemExit('No successful live crawl yet')
-        items=[(x['product_id'],x['product'],x['assessment']) for x in json.loads(Path(a.output).read_text())]
-        coverage=json.loads(last['details_json']).get('coverage') or {}
-        stats={'products':last['products_scanned'],'errors':last['parser_errors'],'status':last['status'],'started_at':last['started_at'],'warnings':coverage.get('warnings') or [],'coverage':coverage}
+        items,stats=last_report(repo,a.output)
+        if items is None:raise SystemExit('No successful live crawl yet')
         try:
             if a.send:print(f'Summaries sent: {digest.send(repo,items,c,SMTP(),stats)}')
             else:
