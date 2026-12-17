@@ -55,6 +55,8 @@ The old crawler re-queued pages saved by earlier runs; one had stopped existing.
 test_low_coverage_is_a_warning (test_offers.Offers.test_low_coverage_is_a_warning) ... ok
 test_page_budget_is_reported (test_offers.Offers.test_page_budget_is_reported) ... ok
 test_request_log_has_no_secrets (test_offers.Offers.test_request_log_has_no_secrets) ... ok
+test_never_resends_another_day_or_a_failed_crawl (test_offers.ResendReport.test_never_resends_another_day_or_a_failed_crawl) ... ok
+test_retries_until_mail_is_back_then_stops (test_offers.ResendReport.test_retries_until_mail_is_back_then_stops) ... ok
 test_404_fails_on_first_attempt_with_a_diagnosis (test_offers.Scheduler.test_404_fails_on_first_attempt_with_a_diagnosis) ... ok
 test_transient_failure_is_still_retried (test_offers.Scheduler.test_transient_failure_is_still_retried) ... ok
 test_continuous_promotion (test_operational.Operational.test_continuous_promotion) ... ok
@@ -105,8 +107,11 @@ test_password_never_reaches_an_unverified_server (test_smtp_implicit_tls.Implici
 test_trusted_server_receives_mail (test_smtp_implicit_tls.ImplicitTls.test_trusted_server_receives_mail) ... ok
 test_lists_cheapest_watchlist_item_and_is_marked_as_test (test_smtp_implicit_tls.TestMessage.test_lists_cheapest_watchlist_item_and_is_marked_as_test) ... ok
 test_without_live_crawl_says_so (test_smtp_implicit_tls.TestMessage.test_without_live_crawl_says_so) ... ok
+test_bad_certificate_is_not_retried (test_smtp_tls.Pipeline.test_bad_certificate_is_not_retried) ... ok
 test_deal_reaches_the_server_once_over_verified_tls (test_smtp_tls.Pipeline.test_deal_reaches_the_server_once_over_verified_tls) ... ok
 test_operator_alert_uses_the_same_transport (test_smtp_tls.Pipeline.test_operator_alert_uses_the_same_transport) ... ok
+test_short_outage_is_retried_before_anything_is_sent (test_smtp_tls.Pipeline.test_short_outage_is_retried_before_anything_is_sent)
+17.12: abv.bg refused one connection at 08:23 and answered normally later. ... ok
 test_unreachable_server_is_not_marked_uncertain (test_smtp_tls.Pipeline.test_unreachable_server_is_not_marked_uncertain) ... ok
 test_untrusted_certificate_is_refused_and_keeps_the_crawl (test_smtp_tls.Pipeline.test_untrusted_certificate_is_refused_and_keeps_the_crawl) ... ok
 test_advice_differs_by_cause (test_summary.FailureMail.test_advice_differs_by_cause) ... ok
@@ -135,6 +140,6 @@ test_once_per_local_day (test_summary.Sending.test_once_per_local_day) ... ok
 test_report_does_not_trigger_deal_cooldown (test_summary.Sending.test_report_does_not_trigger_deal_cooldown) ... ok
 
 ----------------------------------------------------------------------
-Ran 132 tests in 5.730s
+Ran 136 tests in 6.109s
 
 OK

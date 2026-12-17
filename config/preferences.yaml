@@ -128,9 +128,9 @@
     "user_agent": "eBagPriceIntelligence/0.2 (+personal price monitoring)",
     "policy_reviewed": true,
     "parser_validated": true,
-    "policy_reviewed_at": "2026-11-04",
+    "policy_reviewed_at": "2026-12-09",
     "policy_review_days": 30,
-    "reviewed_store_commit": "2d865171801aba36d91ca62de3454d1898093484",
+    "reviewed_store_commit": "1fb682f5f7e8a70e672f16754d54ba5b131c10a6",
     "on_release_change": "warn",
     "max_parse_error_ratio": 0.05
   },
