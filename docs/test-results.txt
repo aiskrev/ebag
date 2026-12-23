@@ -114,6 +114,12 @@ test_short_outage_is_retried_before_anything_is_sent (test_smtp_tls.Pipeline.tes
 17.12: abv.bg refused one connection at 08:23 and answered normally later. ... ok
 test_unreachable_server_is_not_marked_uncertain (test_smtp_tls.Pipeline.test_unreachable_server_is_not_marked_uncertain) ... ok
 test_untrusted_certificate_is_refused_and_keeps_the_crawl (test_smtp_tls.Pipeline.test_untrusted_certificate_is_refused_and_keeps_the_crawl) ... ok
+test_cosmetics_never_reach_the_report_or_deal_mail (test_summary.CategoryFilter.test_cosmetics_never_reach_the_report_or_deal_mail) ... ok
+test_ebag_category_decides (test_summary.CategoryFilter.test_ebag_category_decides) ... ok
+test_new_store_category_is_named_not_silently_dropped (test_summary.CategoryFilter.test_new_store_category_is_named_not_silently_dropped) ... ok
+test_offers_are_grouped_and_small_discounts_are_kept (test_summary.CategoryFilter.test_offers_are_grouped_and_small_discounts_are_kept) ... ok
+test_only_filtered_gives_a_diagnosis_with_real_counts (test_summary.CategoryFilter.test_only_filtered_gives_a_diagnosis_with_real_counts) ... ok
+test_prefix_matches_whole_names_only (test_summary.CategoryFilter.test_prefix_matches_whole_names_only) ... ok
 test_advice_differs_by_cause (test_summary.FailureMail.test_advice_differs_by_cause) ... ok
 test_failure_mail_is_a_facts_table_with_a_concrete_step (test_summary.FailureMail.test_failure_mail_is_a_facts_table_with_a_concrete_step) ... ok
 test_15_names_are_escaped (test_summary.OffersMail.test_15_names_are_escaped) ... ok
@@ -122,12 +128,12 @@ test_17_plain_text_fallback (test_summary.OffersMail.test_17_plain_text_fallback
 test_18_no_offers_sends_a_diagnosis_not_an_empty_table (test_summary.OffersMail.test_18_no_offers_sends_a_diagnosis_not_an_empty_table) ... ok
 test_20_items_not_from_offers_block_the_report (test_summary.OffersMail.test_20_items_not_from_offers_block_the_report) ... ok
 test_blacklisted_offers_are_hidden_and_counted (test_summary.OffersMail.test_blacklisted_offers_are_hidden_and_counted) ... ok
+test_every_offer_is_listed_without_a_cap (test_summary.OffersMail.test_every_offer_is_listed_without_a_cap) ... ok
 test_exact_disclaimer_and_header_facts (test_summary.OffersMail.test_exact_disclaimer_and_header_facts) ... ok
 test_long_urls_are_not_visible_text (test_summary.OffersMail.test_long_urls_are_not_visible_text) ... ok
 test_missing_values_say_no_data_never_none (test_summary.OffersMail.test_missing_values_say_no_data_never_none) ... ok
 test_partial_run_shows_its_warnings (test_summary.OffersMail.test_partial_run_shows_its_warnings) ... ok
 test_review_warning_near_expiry (test_summary.OffersMail.test_review_warning_near_expiry) ... ok
-test_rows_are_capped_to_stay_under_gmail_clipping (test_summary.OffersMail.test_rows_are_capped_to_stay_under_gmail_clipping) ... ok
 test_11_missing_old_price (test_summary.Prices.test_11_missing_old_price) ... ok
 test_12_missing_new_price (test_summary.Prices.test_12_missing_new_price) ... ok
 test_13_invalid_prices_never_produce_a_discount (test_summary.Prices.test_13_invalid_prices_never_produce_a_discount) ... ok
@@ -140,6 +146,6 @@ test_once_per_local_day (test_summary.Sending.test_once_per_local_day) ... ok
 test_report_does_not_trigger_deal_cooldown (test_summary.Sending.test_report_does_not_trigger_deal_cooldown) ... ok
 
 ----------------------------------------------------------------------
-Ran 136 tests in 6.109s
+Ran 142 tests in 13.866s
 
 OK

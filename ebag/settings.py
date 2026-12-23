@@ -32,7 +32,12 @@ def load(path):
     sc=c.get('schedule',{});bk=c.get('backup',{});ds=c.get('daily_summary',{})
     if not isinstance(sc,dict) or not isinstance(bk,dict) or not isinstance(ds,dict):raise ValueError('Invalid schedule/backup/daily_summary section')
     if not isinstance(ds.get('enabled',True),bool):raise ValueError('Invalid daily_summary enabled')
-    for name,value,low,high in [('max_attempts',sc.get('max_attempts',3),1,10),('retry_minutes',sc.get('retry_minutes',60),5,720),('keep',bk.get('keep',7),1,365),('max_rows',ds.get('max_rows',50),5,200)]:
+    ff=c.get('category_filter',{})
+    if not isinstance(ff,dict) or not isinstance(ff.get('enabled',False),bool):raise ValueError('Invalid category_filter')
+    for key in ('include','exclude'):
+        if not isinstance(ff.get(key,[]),list) or not all(isinstance(x,str) and x.strip() for x in ff.get(key,[])):raise ValueError('Invalid category_filter '+key)
+    if ff.get('enabled') and not ff.get('include'):raise ValueError('category_filter needs include categories')
+    for name,value,low,high in [('max_attempts',sc.get('max_attempts',3),1,10),('retry_minutes',sc.get('retry_minutes',60),5,720),('keep',bk.get('keep',7),1,365)]:
         if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:raise ValueError('Invalid limit '+name)
     if not 0<=th['watch_score']<=th['buy_score']<=th['strong_buy_score']<=100:raise ValueError('Threshold order invalid')
     for key in ('minimum_real_discount_for_email','buy_discount','strong_discount','minimum_30_discount','resend_drop_percent','resend_score_increase','near_min_percent'):

@@ -41,7 +41,22 @@ def prepare(raw):
     p['identity_hash']=hashlib.sha256(json.dumps([p.get('external_id') or p.get('url'),None if p.get('variable_weight') else q,p['unit'],c],ensure_ascii=False).encode()).hexdigest()
     p['raw']=raw
     return p
+def category_status(p,c):
+    """'show', 'hide' or 'unknown' from eBag's own category path; None when not applicable.
+
+    The longest matching prefix wins, so 'Био' is shown while
+    'Био/Био козметика и лична грижа' is not. A path no rule knows is 'unknown':
+    it stays hidden, and the report names it instead of dropping it silently.
+    """
+    rules=c.get('category_filter') or {}
+    if not rules.get('enabled') or 'category_path' not in p:return None
+    path=p.get('category_path') or '';best=('unknown',-1)
+    for status,prefixes in (('show',rules.get('include',[])),('hide',rules.get('exclude',[]))):
+        for prefix in prefixes:
+            if (path==prefix or path.startswith(prefix+'/')) and len(prefix)>best[1]:best=(status,len(prefix))
+    return best[0]
 def blocked(p,c):
+    if category_status(p,c) in ('hide','unknown'):return True
     text=normalized(' '.join(str(p.get(k) or '') for k in ('name','category','subcategory')))
     words=set(text.split())
     return (p.get('category') in c['excluded_categories'] or

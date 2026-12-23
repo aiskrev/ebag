@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import emails
-from .core import now, watch
+from .core import category_status, now, watch
 from .notify import eligible, recipients
 
 REVIEW_WARNING_DAYS = 7
@@ -56,6 +56,18 @@ def check_provenance(items):
         raise ProvenanceError(f'Report refused: {len(outside)} items are not proven to come from https://ebag.bg/offers')
 
 
+def unknown_categories(items, c):
+    paths = {}
+    for _, p, _ in items:
+        if category_status(p, c) == 'unknown':
+            key = '/'.join((p.get('category_path') or 'без категория').split('/')[:2])
+            paths[key] = paths.get(key, 0) + 1
+    if not paths:
+        return None
+    names = ', '.join(f'{k} ({n})' for k, n in sorted(paths.items(), key=lambda x: -x[1])[:5])
+    return f'Нови категории, които не са показани, защото не са описани в category_filter: {names}.'
+
+
 def build(items, c, stats, today):
     """(subject, text, html) for the report, or a diagnostic when there are no offers."""
     check_provenance(items)
@@ -63,14 +75,17 @@ def build(items, c, stats, today):
     warnings = list(stats.get('warnings') or [])
     for extra in (review_warning(c, today),
                   f"Storefront release {coverage['release_drift'][:7]} не е прегледан ръчно." if coverage.get('release_drift') else None,
+                  unknown_categories(items, c),
                   'Заради грешките при разчитане днес няма писма с оферти.' if stats.get('errors') else None):
         if extra:
             warnings.append(extra)
     meta = dict(started_at=stats.get('started_at'), status=stats.get('status'), found=coverage.get('offers_count'),
                 processed=stats.get('products'), skipped=stats.get('errors', 0),
-                hidden=sum(1 for _, p, d in items if d.get('excluded')),
+                filtered=sum(1 for _, p, _ in items if category_status(p, c) in ('hide', 'unknown')),
+                hidden=sum(1 for _, p, d in items if d.get('excluded') and category_status(p, c) in ('show', None)),
                 deals=sum(1 for _, p, d in items if eligible(p, d, c)), warnings=warnings)
-    rendered = emails.render_offers(items, meta, c.get('daily_summary', {}).get('max_rows', 50))
+    order = [x.split('/')[0] for x in (c.get('category_filter') or {}).get('include', [])]
+    rendered = emails.render_offers(items, meta, order)
     subject, text, markup = rendered or emails.render_empty(meta)
     return f'{subject}, {today:%d.%m.%Y}', text, markup
 

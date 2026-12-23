@@ -1,7 +1,7 @@
 """Email-safe HTML: tables, inline styles, no scripts or external assets.
 
-Kept small on purpose: Gmail clips messages over about 100 KB, so the offers
-table is capped and the rest is counted, not dropped silently.
+The offers report lists every offer in the chosen categories, so it can exceed 100 KB, where Gmail
+shows only the start behind a "view entire message" link.
 """
 import html
 from datetime import datetime
@@ -19,7 +19,6 @@ FONT = 'font-family:Arial,Helvetica,sans-serif'
 INK = '#1a1a1a'
 HEAD = '#0b5d34'
 CELL = f'padding:7px 8px;border-bottom:1px solid #d9d9d9;{FONT};font-size:13px;color:{INK};vertical-align:top'
-ROW_CELL = f'padding:6px;border-bottom:1px solid #ddd;{FONT};font-size:13px;color:{INK}'
 
 
 def esc(value):
@@ -99,58 +98,71 @@ def offer_rows(items, excluded=True):
     return sorted(rows, key=lambda x: (discount(x[0])[0] is None, -(discount(x[0])[0] or 0), x[0].get('name') or ''))
 
 
-def render_offers(items, meta, max_rows=50):
-    """Subject, plain text and HTML for the daily offers report.
+def section(p):
+    return (p.get('category_path') or 'Други').split('/')[0]
 
-    meta: started_at, status, found, processed, skipped, hidden, deals, warnings.
-    Returns None when nothing was found: an empty table is never sent.
+
+COLUMNS = (('№', 'right'), ('Продукт', 'left'), ('Разфасовка', 'left'), ('Стара цена', 'right'), ('Офертна цена', 'right'),
+           ('Отстъпка', 'right'), ('Цена за кг/л', 'right'), ('Наличност', 'left'), ('Връзка', 'left'))
+
+
+def render_offers(items, meta, order=()):
+    """Subject, plain text and HTML for the daily report: every visible offer, by category.
+
+    Nothing is cut off. With over a thousand rows, styling lives on the table and
+    in attributes, because every byte in a cell repeats nine times per offer.
+    meta: started_at, status, found, processed, skipped, filtered, hidden, deals, warnings.
+    Returns None when there is nothing to show: an empty table is never sent.
     """
     rows = offer_rows(items)
     if not rows:
         return None
-    shown = rows[:max_rows]
+    groups = {}
+    for p, _ in rows:
+        groups.setdefault(section(p), []).append(p)
+    rank = {name: i for i, name in reversed(list(enumerate(order)))}
+    names = sorted(groups, key=lambda name: (rank.get(name, len(rank)), name))
     summary = [('Дата и час на обхода', local_time(meta.get('started_at'))), ('Източник', SOURCE),
                ('Намерени оферти', meta.get('found') if meta.get('found') is not None else NO_DATA),
                ('Успешно обработени', meta.get('processed')), ('Пропуснати артикули', meta.get('skipped', 0)),
-               ('Общ статус на обхода', STATUS.get(meta.get('status'), meta.get('status') or NO_DATA))]
+               ('Общ статус на обхода', STATUS.get(meta.get('status'), meta.get('status') or NO_DATA)),
+               ('Показани оферти', len(rows))]
+    if meta.get('filtered'):
+        summary.append(('Скрити категории (козметика, аптека, алкохол и др.)', meta['filtered']))
     if meta.get('hidden'):
         summary.append(('Скрити по blacklist', meta['hidden']))
     if meta.get('deals') is not None:
         summary.append(('Реално ниски цени спрямо историята', f"{meta['deals']} (пращат се с отделно писмо)" if meta['deals'] else 'Няма днес'))
-    head = ''.join(f'<th align="{a}" style="padding:8px;background:{HEAD};color:#ffffff;{FONT};font-size:12px;text-align:{a};white-space:nowrap">{esc(t)}</th>'
-                   for t, a in (('№', 'right'), ('Продукт', 'left'), ('Разфасовка', 'left'), ('Стара цена', 'right'), ('Офертна цена', 'right'),
-                                ('Отстъпка', 'right'), ('Цена за кг/л', 'right'), ('Наличност', 'left'), ('Връзка', 'left')))
-    body_rows = []
-    text_rows = []
-    # Row colour and alignment go in attributes: every byte repeats per cell, and
-    # Gmail clips at about 100 KB. Prices and percentages are right-aligned.
-    right = (0, 3, 4, 5, 6)
-    for n, (p, _) in enumerate(shown, 1):
-        pct, _absolute = discount(p)
-        values = [n, p.get('name') or NO_DATA, package(p), money(p.get('regular_price')), money(p.get('price')), percent(pct), unit_price(p),
-                  AVAILABILITY.get(p.get('availability'), NO_DATA)]
-        cells = ''.join(f'<td align="{"right" if i in right else "left"}" style="{ROW_CELL}{";white-space:nowrap" if i in right else ""}{";font-weight:bold" if i in (4, 5) else ""}">{esc(v)}</td>'
-                        for i, v in enumerate(values))
-        link = f'<a href="{esc(p["url"])}" style="color:#fff;background:{HEAD};padding:4px 7px;text-decoration:none;white-space:nowrap">Отвори продукта</a>'
-        body_rows.append(f'<tr bgcolor="{"#ffffff" if n % 2 else "#f1f6f2"}">{cells}<td style="{ROW_CELL}">{link}</td></tr>')
-        text_rows.append(f"{n}. {values[1]} | {values[2]} | стара {values[3]} | офертна {values[4]} | отстъпка {values[5]} | {values[6]} | {values[7]}\n   {p['url']}")
+    summary.append(('По категории', ', '.join(f'{name} {len(groups[name])}' for name in names)))
+    head = ''.join(f'<th align="{a}" nowrap><font color="#ffffff">{esc(t)}</font></th>' for t, a in COLUMNS)
+    body, text_rows, n = [], [], 0
+    for name in names:
+        count = len(groups[name])
+        title = f'{name} – {count} {"оферта" if count == 1 else "оферти"}'
+        body.append(f'<tr bgcolor="#cfe5d6"><td colspan="{len(COLUMNS)}" style="font-size:16px"><b>{esc(title)}</b></td></tr>')
+        text_rows += ['', f'== {title} ==']
+        for p in groups[name]:
+            n += 1
+            pct = percent(discount(p)[0])
+            values = (p.get('name') or NO_DATA, package(p), money(p.get('regular_price')), money(p.get('price')), pct, unit_price(p),
+                      AVAILABILITY.get(p.get('availability'), NO_DATA))
+            v = [esc(x) for x in values]
+            stripe = '' if n % 2 else ' bgcolor="#f1f6f2"'
+            body.append(f'<tr{stripe}><td align="right">{n}</td><td>{v[0]}</td><td>{v[1]}</td><td align="right" nowrap>{v[2]}</td>'
+                        f'<td align="right" nowrap><b>{v[3]}</b></td><td align="right" nowrap><b>{v[4]}</b></td><td align="right" nowrap>{v[5]}</td>'
+                        f'<td nowrap>{v[6]}</td><td nowrap><a href="{esc(p["url"])}">Отвори продукта</a></td></tr>\n')
+            text_rows.append(f'{n}. {values[0]} | {values[1]} | стара {values[2]} | офертна {values[3]} | отстъпка {values[4]} | {values[5]} | {values[6]}\n   {p["url"]}')
     table = ('<tr><td style="padding:4px 16px 12px"><div style="overflow-x:auto">'
-             f'<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;min-width:720px"><tr>{head}</tr>{"".join(body_rows)}</table></div></td></tr>')
-    notes = ''.join(note(w) for w in meta.get('warnings', []))
-    if len(rows) > len(shown):
-        limit = f'Показани са първите {len(shown)} от {len(rows)} оферти, подредени по отстъпка.'
-        notes += note(limit, '#1a1a1a', '#eef3ff')
-    markup = page(OFFERS_TITLE, facts(summary) + notes + table)
-    text = [OFFERS_TITLE, ''] + [f'{k}: {v}' for k, v in summary] + [''] + list(meta.get('warnings', []))
-    if len(rows) > len(shown):
-        text.append(limit)
-    text += [''] + text_rows + ['', DISCLAIMER]
+             f'<table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;min-width:720px;{FONT};font-size:13px;color:{INK}">'
+             f'<tr bgcolor="{HEAD}">{head}</tr>{"".join(body)}</table></div></td></tr>')
+    markup = page(OFFERS_TITLE, facts(summary) + ''.join(note(w) for w in meta.get('warnings', [])) + table)
+    text = [OFFERS_TITLE, ''] + [f'{k}: {v}' for k, v in summary] + [''] + list(meta.get('warnings', [])) + text_rows + ['', DISCLAIMER]
     return OFFERS_TITLE, '\n'.join(text), markup
 
 
 def render_empty(meta):
     """No offers: a clear diagnostic, never an empty table."""
-    rows = [('Дата и час на обхода', local_time(meta.get('started_at'))), ('Източник', SOURCE), ('Намерени оферти', 0),
+    rows = [('Дата и час на обхода', local_time(meta.get('started_at'))), ('Източник', SOURCE), ('Намерени оферти', meta.get('found') or 0), ('Скрити категории (козметика, аптека, алкохол и др.)', meta.get('filtered', 0)),
             ('Общ статус на обхода', STATUS.get(meta.get('status'), NO_DATA)),
             ('Какво значи', 'Няма оферти, които да могат да бъдат показани. Това е необичайно и вероятно означава промяна в страницата.'),
             ('Следващо действие', 'Отворете https://ebag.bg/offers в браузър. Ако там има оферти, parser-ът трябва да бъде проверен, после: ebag run --send')]

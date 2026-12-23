@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ebag import emails, summary
-from ebag.core import prepare
+from ebag.core import blocked, category_status, prepare
 from ebag.db import Repository
 from ebag.notify import advice, deliver, operator_alert
 
@@ -62,7 +62,7 @@ class OffersMail(unittest.TestCase):
         subject, text, markup = self.build([item('Малка', 1.9, 2.0), item('Голяма', 1.0, 2.0), item('Без стара цена', 1.0)])
         self.assertTrue(subject.startswith('eBag оферти – дневен отчет'))
         for column in ('№', 'Продукт', 'Разфасовка', 'Стара цена', 'Офертна цена', 'Отстъпка', 'Цена за кг/л', 'Наличност', 'Връзка'):
-            self.assertIn(f'>{column}</th>', markup)
+            self.assertIn(f'>{column}</font></th>', markup)
         order = [markup.index(n) for n in ('Голяма', 'Малка', 'Без стара цена')]
         self.assertEqual(order, sorted(order))
         self.assertIn('Отвори продукта', markup)
@@ -123,18 +123,73 @@ class OffersMail(unittest.TestCase):
         self.assertIn('Общ статус на обхода: Частично успешен', text)
         self.assertIn('4289', markup)
 
-    def test_rows_are_capped_to_stay_under_gmail_clipping(self):
-        items = [item(f'Продукт с доста дълго име номер {n}', 1.0, 2.0 + n / 100) for n in range(300)]
+    def test_every_offer_is_listed_without_a_cap(self):
+        items = [item(f'Продукт с доста дълго име номер {n}', 1.0, 2.0 + n / 100) for n in range(1500)]
         _, text, markup = self.build(items)
-        self.assertEqual(markup.count('Отвори продукта'), 50)
-        self.assertIn('Показани са първите 50 от 300', text)
-        self.assertLess(len(markup.encode()), 100_000)
+        self.assertEqual(markup.count('Отвори продукта'), 1500)
+        self.assertEqual(text.count('https://ebag.bg/produkt/1'), 1500)
+        self.assertIn('Показани оферти: 1500', text)
+        self.assertLess(len(markup.encode()), 1_000_000)
 
     def test_review_warning_near_expiry(self):
         config = copy.deepcopy(C)
         config['crawl'].update(policy_reviewed_at='2026-11-04', policy_review_days=30)
         self.assertIsNone(summary.review_warning(config, date(2026, 11, 26)))
         self.assertIn('04.12.2026', summary.review_warning(config, date(2026, 11, 27)))
+
+
+class CategoryFilter(unittest.TestCase):
+    """23.12: the owner wants every food and household-cleaning offer, nothing else."""
+
+    @staticmethod
+    def offer(name, path, old=2.0, price=1.0):
+        _, p, d = item(name, price, old)
+        p['category_path'] = path
+        d['excluded'] = blocked(p, C)
+        return (1, p, d)
+
+    def test_ebag_category_decides(self):
+        food = ('Месо и риба/Кайма', 'Млечни и яйца/Яйца', 'Напитки/Кафе', 'Био/Био детски храни/Био пюре', 'За бебето и детето/Храни и напитки/Сухари',
+                'Сезонен асортимент/Коледа/Сладкиши и лакомства', 'Аптека/Здравословно хранене чайове и билки/Суперхрани', 'Препарати и почистване/Препарати за пране')
+        other = ('Козметика и лична грижа/Грим', 'Био/Био козметика и лична грижа/Био паста за зъби', 'Аптека/Витамини и минерали', 'Зоомагазин/Храна за котки',
+                 'За бебето и детето/Пелени и гащички', 'Сезонен асортимент/Коледа/Коледен уют',
+                 'Напитки/Вино/Бели вина', 'Напитки/Сайдер, коктейли и миксове/Сайдер', 'Био/Био напитки/Био бира и алкохол/Био вина')
+        for path in food:
+            self.assertEqual(category_status({'category_path': path}, C), 'show', path)
+        for path in other:
+            self.assertEqual(category_status({'category_path': path}, C), 'hide', path)
+
+    def test_prefix_matches_whole_names_only(self):
+        self.assertEqual(category_status({'category_path': 'Биокозметика/Кремове'}, C), 'unknown')
+        self.assertEqual(category_status({'category_path': None}, C), 'unknown')
+        self.assertIsNone(category_status({'name': 'import without a path'}, C))
+
+    def test_cosmetics_never_reach_the_report_or_deal_mail(self):
+        items = [self.offer('Червило', 'Козметика и лична грижа/Грим', old=100.0), self.offer('Кайма', 'Месо и риба/Кайма')]
+        items[0][2].update({k: v for k, v in DEAL.items() if k != 'excluded'})
+        _, text, markup = summary.build(items, C, STATS, TODAY)
+        self.assertNotIn('Червило', text + markup)
+        self.assertIn('Кайма', markup)
+        self.assertIn('Скрити категории (козметика, аптека, алкохол и др.): 1', text)
+        self.assertIn('Няма днес', text)
+
+    def test_offers_are_grouped_and_small_discounts_are_kept(self):
+        items = [self.offer('Кафе', 'Напитки/Кафе', old=10.0), self.offer('Без отстъпка', 'Месо и риба/Риба', old=None),
+                 self.offer('Малка', 'Месо и риба/Риба', old=1.02), self.offer('Голяма', 'Месо и риба/Риба', old=2.0)]
+        _, text, _ = summary.build(items, C, STATS, TODAY)
+        body = text[text.index('== '):]
+        order = [body.index(x) for x in ('== Месо и риба – 3 оферти ==', 'Голяма', 'Малка', 'Без отстъпка', '== Напитки – 1 оферта ==', 'Кафе |')]
+        self.assertEqual(order, sorted(order))
+
+    def test_new_store_category_is_named_not_silently_dropped(self):
+        _, text, _ = summary.build([self.offer('Кайма', 'Месо и риба/Кайма'), self.offer('Козунак', 'Великден/Козунаци')], C, STATS, TODAY)
+        self.assertIn('Великден/Козунаци (1)', text)
+        self.assertNotIn('Козунак |', text)
+
+    def test_only_filtered_gives_a_diagnosis_with_real_counts(self):
+        subject, text, _ = summary.build([self.offer('Червило', 'Козметика и лична грижа/Грим')], C, STATS, TODAY)
+        self.assertIn('няма оферти', subject)
+        self.assertIn('Намерени оферти: 3', text)
 
 
 class Provider:
